@@ -768,6 +768,33 @@ class ConversationExtractorV2:
             .replace("+00:00", "Z")
         )
 
+    @staticmethod
+    def _stash_branch_lineage(msg: Dict[str, Any], msg_data: Dict[str, Any]) -> None:
+        """Copy a branch-point marker from a raw message onto its rendered form.
+
+        Every path in ``process_messages`` that appends a message must call
+        this: ChatGPT puts the marker on whichever message the user branched
+        from, which can be a generated image or a Deep Research report (both
+        tool messages) as well as an ordinary reply. Stashed unconditionally;
+        the render-time ``branch_links`` flag decides whether it is shown.
+
+        Args:
+            msg: Raw message. For a Deep Research report this is the outer tool
+                message; the embedded ``report_message`` has its own metadata.
+            msg_data: Processed message, updated in place.
+        """
+        # Guarded because real exports carry messages with metadata=None.
+        metadata = msg.get("metadata") or {}
+        if parent_id := metadata.get("branching_from_conversation_id"):
+            msg_data["branched_from"] = {
+                "id": parent_id,
+                # Fall back to the id so the rendered link never degenerates
+                # to an empty label.
+                "title": (
+                    metadata.get("branching_from_conversation_title") or parent_id
+                ),
+            }
+
     def process_messages(
         self, messages: List[Dict[str, Any]], conv_id: str, conv_data: Dict[str, Any]
     ) -> List[Dict[str, Any]]:
@@ -845,22 +872,7 @@ class ConversationExtractorV2:
                     if web_sources:
                         msg_data["web_sources"] = web_sources
 
-                    # Branch lineage, stashed unconditionally like the GPT
-                    # signals above — the cost is a dict lookup and the
-                    # render-time flag decides whether it reaches the output.
-                    # ``metadata`` is guarded because real exports carry
-                    # messages with metadata=None.
-                    _bmeta = msg.get("metadata") or {}
-                    if _parent := _bmeta.get("branching_from_conversation_id"):
-                        msg_data["branched_from"] = {
-                            "id": _parent,
-                            # Fall back to the id so the rendered link never
-                            # degenerates to an empty label.
-                            "title": (
-                                _bmeta.get("branching_from_conversation_title")
-                                or _parent
-                            ),
-                        }
+                    self._stash_branch_lineage(msg, msg_data)
 
                     files = self.message_processor.extract_file_names(msg)
                     if files:
@@ -889,6 +901,7 @@ class ConversationExtractorV2:
                         for k, v in extract_msg_gpt_signals(msg).items():
                             if v is not None:
                                 tool_msg_data[k] = v
+                        self._stash_branch_lineage(msg, tool_msg_data)
                         processed.append(tool_msg_data)
                 else:
                     # Deep Research artifact carve-out: the substantive
@@ -932,6 +945,7 @@ class ConversationExtractorV2:
                             )
                             if citations:
                                 dr_data["citations"] = citations
+                            self._stash_branch_lineage(msg, dr_data)
                             processed.append(dr_data)
 
         return processed

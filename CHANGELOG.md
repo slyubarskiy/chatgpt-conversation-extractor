@@ -130,6 +130,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `create_time`, matching "the assistant began replying" semantics.
 
 ### Fixed
+- A branch made from a generated image or a Deep Research report now gets
+  its `**Branched from:**` footer. The marker sits on a tool message in that
+  case, and the two paths that render tool messages did not carry it over,
+  so the note had `branched_from_id` in frontmatter but no link in the body.
 - URL extraction no longer captures surrounding markdown as part of the
   URL. The regex stops only at whitespace, `<`, `>` and `"`, so a link
   written as `[https://x.com](https://x.com)` was captured whole as
