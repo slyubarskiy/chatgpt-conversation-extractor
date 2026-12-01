@@ -551,6 +551,61 @@ class TestBranchParentLinks:
             assert "**Branched from:**" in md, f"lost when carrier was {position}"
             assert "`p-merge`" in md
 
+    @pytest.mark.parametrize("carrier", ["image", "deep_research"])
+    @pytest.mark.parametrize("merged_with_reply", [False, True])
+    def test_marker_survives_on_a_rendered_tool_message(
+        self, temp_dirs, carrier, merged_with_reply
+    ):
+        """Branching from a generated image puts the marker on a tool message.
+
+        Tool messages that reach the transcript (generated images and Deep
+        Research reports) are built separately from user/assistant ones, and
+        used to lose the marker while the frontmatter id still appeared.
+        """
+        ex = self._extractor(temp_dirs)
+        metadata = {
+            "branching_from_conversation_id": "p-tool",
+            "branching_from_conversation_title": "Parent",
+        }
+        if carrier == "image":
+            content = {
+                "content_type": "multimodal_text",
+                "parts": [
+                    {
+                        "content_type": "image_asset_pointer",
+                        "asset_pointer": "sediment://file_x",
+                        "metadata": {"dalle": {"gen_id": "g", "prompt": ""}},
+                    }
+                ],
+            }
+        else:
+            content = {"content_type": "text", "parts": [""]}
+            report = {"content": {"parts": ["# Report"]}, "metadata": {}}
+            metadata["chatgpt_sdk"] = {
+                "widget_state": json.dumps({"report_message": report})
+            }
+
+        def text(role, body):
+            return {
+                "author": {"role": role},
+                "content": {"content_type": "text", "parts": [body]},
+                "metadata": {},
+            }
+
+        msgs = [
+            text("user", "q"),
+            {"author": {"role": "tool"}, "content": content, "metadata": metadata},
+            text("assistant" if merged_with_reply else "user", "next"),
+        ]
+        merged = ex.merge_continuations(ex.process_messages(msgs, "conv-1", {}))
+        md = ex.generate_markdown(self._meta(), merged)
+        assert md.count("**Branched from:**") == 1
+        assert "[Parent](https://chatgpt.com/c/p-tool) `p-tool`" in md
+        # A following user turn is a separate message: the footer belongs to
+        # the branch point, not to whatever was written after the branch.
+        if not merged_with_reply:
+            assert md.index("**Branched from:**") < md.index("next")
+
     def test_branch_links_flag_off_reproduces_pre_feature_output(self, temp_dirs):
         """A caller wanting byte-identical pre-feature output must have a way
         to get it — this writes into the message body, unlike frontmatter."""
